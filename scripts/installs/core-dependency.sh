@@ -21,15 +21,18 @@ SCRIPT_DIR=${SCRIPT_PATH%/*}
 SCRIPT_DIR="$(CDPATH= cd -- "$SCRIPT_DIR" 2>/dev/null && pwd -P)" || exit 1
 SOURCE_STOW_INSTALLER="$SCRIPT_DIR/../misc/install_stow.sh"
 SOURCE_TMUX_INSTALLER="$SCRIPT_DIR/../misc/install_tmux.sh"
-
+SOURCE_GO_INSTALLER="$SCRIPT_DIR/../misc/install_go.sh"
+SOURCE_UV_INSTALLER="$SCRIPT_DIR/../misc/install_uv.sh"
+SOURCE_NEOVIM_INSTALLER="$SCRIPT_DIR/../misc/install_neovim.sh"
+SOURCE_TREE_SITTER_INSTALLER="$SCRIPT_DIR/../misc/install_tree_sitter.sh"
 RESET='\033[0m'
 
 core_packages=(
-    git curl cmake venv neovim fd delta lazygit bat eza tldr zsh htop fzf
+    git curl cmake venv neovim tree-sitter fd lazygit bat eza tldr zsh htop fzf go uv
     tmux stow ripgrep git-lfs jq starship node npm
 )
 optional_packages=(
-    uv blesh
+    delta blesh
 )
 
 USE_SUDO=true
@@ -95,6 +98,18 @@ for package in "${SPECIFIC_PACKAGES[@]}"; do
     fi
 done
 
+# The tracked Neovim configuration builds parsers on first launch. Supply its
+# CLI before LazyVim can fall back to an incompatible Mason release binary.
+needs_tree_sitter=false
+has_tree_sitter=false
+for package in "${SPECIFIC_PACKAGES[@]}"; do
+    [ "$package" = neovim ] && needs_tree_sitter=true
+    [ "$package" = tree-sitter ] && has_tree_sitter=true
+done
+if [ "$needs_tree_sitter" = true ] && [ "$has_tree_sitter" = false ]; then
+    SPECIFIC_PACKAGES+=("tree-sitter")
+fi
+
 if [ "$AUTO_YES" = false ]; then
     if [ ! -t 0 ]; then
         printf '%s\n' 'Dependency installation needs confirmation; use --auto-yes in a non-interactive shell.' >&2
@@ -116,27 +131,35 @@ DISTRO="${DOTFILES_DISTRO:-}"
 if [ "$OS_NAME" = Darwin ] || [ "$OS_NAME" = macOS ]; then
     PLATFORM=macos
 elif [ "$OS_NAME" = Linux ]; then
-    if [ -z "$DISTRO" ]; then
-        if [ -f /etc/arch-release ]; then
-            DISTRO=arch
-        elif [ -r /etc/os-release ]; then
-            . /etc/os-release
-            case "${ID:-}:${ID_LIKE:-}" in
-                debian:*|ubuntu:*|*:debian*|*:ubuntu*) DISTRO=debian ;;
-                *) printf '%s\n' "Unsupported Linux distribution: ${ID:-unknown}" >&2; exit 1 ;;
-            esac
-        else
-            printf '%s\n' 'Cannot identify Linux distribution; set DOTFILES_DISTRO=arch or debian explicitly' >&2
-            exit 1
+    # A no-sudo request must remain usable on distributions without a native
+    # adapter (for example SLES): local recipes do not need a distro
+    # identity.  Sudo-backed requests still require an explicit supported
+    # native adapter below.
+    if [ "$USE_SUDO" = false ]; then
+        PLATFORM=linux
+    else
+        if [ -z "$DISTRO" ]; then
+            if [ -f /etc/arch-release ]; then
+                DISTRO=arch
+            elif [ -r /etc/os-release ]; then
+                . /etc/os-release
+                case "${ID:-}:${ID_LIKE:-}" in
+                    debian:*|ubuntu:*|*:debian*|*:ubuntu*) DISTRO=debian ;;
+                    *) printf '%s\n' "Unsupported Linux distribution: ${ID:-unknown}" >&2; exit 1 ;;
+                esac
+            else
+                printf '%s\n' 'Cannot identify Linux distribution; set DOTFILES_DISTRO=arch or debian explicitly' >&2
+                exit 1
+            fi
         fi
+        case "$DISTRO" in
+            arch|debian) PLATFORM="$DISTRO" ;;
+            *)
+                printf '%s\n' "Unsupported Linux distribution: $DISTRO" >&2
+                exit 1
+                ;;
+        esac
     fi
-    case "$DISTRO" in
-        arch|debian) PLATFORM="$DISTRO" ;;
-        *)
-            printf '%s\n' "Unsupported Linux distribution: $DISTRO" >&2
-            exit 1
-            ;;
-    esac
 else
     printf '%s\n' "Unsupported operating system: $OS_NAME" >&2
     exit 1
@@ -152,18 +175,19 @@ platform_package_name() {
         arch:cmake|debian:cmake|macos:cmake) printf '%s\n' cmake ;;
         arch:venv|arch:python|macos:venv|macos:python) printf '%s\n' python ;;
         debian:venv) printf '%s\n' python3-venv ;;
-        arch:neovim|macos:neovim) printf '%s\n' neovim ;;
-        debian:neovim) printf '%s\n' neovim ;;
         arch:fd|macos:fd) printf '%s\n' fd ;;
         debian:fd) printf '%s\n' fd-find ;;
         arch:delta|debian:delta|macos:delta) printf '%s\n' git-delta ;;
         arch:lazygit|debian:lazygit|macos:lazygit) printf '%s\n' lazygit ;;
         arch:bat|debian:bat|macos:bat) printf '%s\n' bat ;;
         arch:eza|debian:eza|macos:eza) printf '%s\n' eza ;;
-        arch:tldr|debian:tldr|macos:tldr) printf '%s\n' tldr ;;
+        arch:tldr|macos:tldr) printf '%s\n' tldr ;;
+        debian:tldr) printf '%s\n' tealdeer ;;
         arch:zsh|debian:zsh|macos:zsh) printf '%s\n' zsh ;;
         arch:htop|debian:htop|macos:htop) printf '%s\n' htop ;;
         arch:fzf|debian:fzf|macos:fzf) printf '%s\n' fzf ;;
+        arch:go|macos:go) printf '%s\n' go ;;
+        debian:go) printf '%s\n' golang-go ;;
         arch:tmux|debian:tmux|macos:tmux) printf '%s\n' tmux ;;
         arch:stow|debian:stow|macos:stow) printf '%s\n' stow ;;
         arch:ripgrep|debian:ripgrep|macos:ripgrep) printf '%s\n' ripgrep ;;
@@ -175,9 +199,6 @@ platform_package_name() {
         macos:node) printf '%s\n' node ;;
         arch:npm|debian:npm) printf '%s\n' npm ;;
         macos:npm) printf '%s\n' node ;;
-        macos:uv) printf '%s\n' uv ;;
-        arch:uv) printf '%s\n' uv ;;
-        # uv is not a package in the supported Debian base repositories.
         *) return 1 ;;
     esac
 }
@@ -194,6 +215,31 @@ command_for_tool() {
 
 is_tool_installed() {
     local tool="$1"
+    local version tool_path
+    if [ "$tool" = neovim ]; then
+        version="$(nvim --version 2>/dev/null)" || return 1
+        [[ "$version" =~ ^NVIM[[:space:]]v([0-9]+)\.([0-9]+)\.([0-9]+) ]] || return 1
+        [ "${BASH_REMATCH[1]}" -gt 0 ] || [ "${BASH_REMATCH[2]}" -ge 12 ]
+        return $?
+    fi
+    if [ "$tool" = tree-sitter ]; then
+        version="$(tree-sitter --version 2>/dev/null)" || return 1
+        [[ "$version" =~ ^tree-sitter[[:space:]]([0-9]+)\.([0-9]+)\.([0-9]+) ]] || return 1
+        [ "${BASH_REMATCH[1]}" -gt 0 ] || [ "${BASH_REMATCH[2]}" -gt 26 ] || \
+            { [ "${BASH_REMATCH[2]}" -eq 26 ] && [ "${BASH_REMATCH[3]}" -ge 1 ]; }
+        return $?
+    fi
+    if [ "$tool" = fzf ]; then
+        tool_path="$(command -v fzf)" || return 1
+        # Our local install includes the scripts consumed by ble.sh.  Leave
+        # externally managed fzf installations under their owner's policy.
+        if [ "$tool_path" = "$HOME/.local/bin/fzf" ]; then
+            [ -r "$HOME/.local/share/fzf/shell/completion.bash" ] && \
+                [ -r "$HOME/.local/share/fzf/shell/key-bindings.bash" ]
+            return $?
+        fi
+        return 0
+    fi
     if [ "$tool" = blesh ]; then
         [ -r "${XDG_DATA_HOME:-$HOME/.local/share}/blesh/ble.sh" ]
         return $?
@@ -212,13 +258,16 @@ is_tool_installed() {
     fi
     command -v "$(command_for_tool "$tool")" >/dev/null 2>&1
 }
-# User-local source recipes are deliberately few. Stow and tmux are handled by
-# their matching standalone entrypoints. The other recipes remain pinned
-# because they are unrelated to this source bootstrap.
+# Standalone installers own the source and verified-binary recipes below.
+# fzf and ble.sh retain their pinned Git build recipes.
 local_source_installer() {
     case "$1" in
         stow) printf '%s\n' "$SOURCE_STOW_INSTALLER" ;;
         tmux) printf '%s\n' "$SOURCE_TMUX_INSTALLER" ;;
+        go) printf '%s\n' "$SOURCE_GO_INSTALLER" ;;
+        uv) printf '%s\n' "$SOURCE_UV_INSTALLER" ;;
+        neovim) printf '%s\n' "$SOURCE_NEOVIM_INSTALLER" ;;
+        tree-sitter) printf '%s\n' "$SOURCE_TREE_SITTER_INSTALLER" ;;
         *) return 1 ;;
     esac
 }
@@ -227,15 +276,15 @@ local_recipe_supported() {
     local tool="$1"
     local installer
     case "$tool" in
-        stow|tmux)
+        stow|tmux|go|uv|neovim|tree-sitter)
             installer="$(local_source_installer "$tool")"
             if [ ! -x "$installer" ]; then
-                printf '%s\n' "No supported source installer for $tool: $installer" >&2
+                printf '%s\n' "No supported standalone installer for $tool: $installer" >&2
                 return 1
             fi
             ;;
         fzf)
-            for prerequisite in git make go; do
+            for prerequisite in git make; do
                 command -v "$prerequisite" >/dev/null 2>&1 || {
                     printf '%s\n' "Missing local-build prerequisite for fzf: $prerequisite" >&2
                     return 1
@@ -320,12 +369,27 @@ install_local_tool() {
         [ "$status" -eq 0 ] || return "$status"
     fi
     case "$tool" in
+        go|uv|neovim|tree-sitter)
+            "$(local_source_installer "$tool")" --prefix "$HOME/.local"
+            return $?
+            ;;
         fzf)
             source_dir="$BUILD_ROOT/fzf"
             clone_pinned_source "https://github.com/junegunn/fzf.git" "6765f464a60e39afc20775f54f7ba40896bf1b81" "$source_dir"
             status=$?
             [ "$status" -eq 0 ] || return "$status"
-            (cd "$source_dir" && make bin/fzf)
+            # Go must infer GOROOT from the bootstrapped executable; do not
+            # carry a stale user GOROOT into the local build.
+            # The shallow commit pin has no tags for upstream git describe.
+            (cd "$source_dir" && unset GOROOT && make bin/fzf FZF_VERSION=0.74.0 FZF_REVISION=6765f464)
+            status=$?
+            [ "$status" -eq 0 ] || return "$status"
+            # ble.sh discovers these relative to the executable's prefix.
+            # Keep scripts from the same pin before the checkout is removed.
+            mkdir -p "$HOME/.local/share/fzf/shell"
+            status=$?
+            [ "$status" -eq 0 ] || return "$status"
+            cp "$source_dir/shell/completion.bash" "$source_dir/shell/key-bindings.bash" "$HOME/.local/share/fzf/shell/"
             status=$?
             [ "$status" -eq 0 ] || return "$status"
             cp "$source_dir/bin/fzf" "$HOME/.local/bin/fzf"
@@ -373,20 +437,43 @@ SOURCE_STOW=false
 SOURCE_TMUX=false
 PREFLIGHT_FAILURE=false
 for tool in "${SPECIFIC_PACKAGES[@]}"; do
+    already_missing=false
+    for existing_tool in "${MISSING_TOOLS[@]}"; do
+        if [ "$existing_tool" = "$tool" ]; then
+            already_missing=true
+            break
+        fi
+    done
+    [ "$already_missing" = true ] && continue
     if is_tool_installed "$tool"; then
         printf '%s\n' "$tool is already installed; skipping."
         continue
     fi
     MISSING_TOOLS+=("$tool")
     LOCAL_MODE=false
+    # Keep the editor/tool versions compatible with the tracked configuration
+    # rather than relying on distribution package versions or system Python.
+    case "$tool" in uv|neovim|tree-sitter) LOCAL_MODE=true ;; esac
     if [ "$PLATFORM" = macos ] && [ "$tool" = blesh ]; then
         LOCAL_MODE=true
     elif [ "$USE_SUDO" = false ]; then
-        if [ "$PLATFORM" != macos ] || [ "$tool" = stow ] || [ "$tool" = tmux ]; then
+        if [ "$PLATFORM" != macos ] || \
+           [ "$tool" = stow ] || [ "$tool" = tmux ] || \
+           [ "$tool" = go ] || [ "$tool" = fzf ]; then
             LOCAL_MODE=true
         fi
     fi
     if [ "$LOCAL_MODE" = true ]; then
+        # fzf needs Go to compile, but a missing Go is itself a supported
+        # local dependency: queue the standalone bootstrap before fzf.
+        if [ "$tool" = fzf ] && ! is_tool_installed go; then
+            if local_recipe_supported go; then
+                MISSING_TOOLS+=("go")
+                LOCAL_TOOLS+=("go")
+            else
+                PREFLIGHT_FAILURE=true
+            fi
+        fi
         if local_recipe_supported "$tool"; then
             LOCAL_TOOLS+=("$tool")
             [ "$tool" = stow ] && SOURCE_STOW=true
@@ -417,6 +504,8 @@ if [ "${#MISSING_TOOLS[@]}" -eq 0 ]; then
     exit 0
 fi
 
+# Validate the native transaction before any local installer can mutate HOME.
+PRIVILEGE_COMMAND=()
 if [ "${#MANAGER_PACKAGES[@]}" -gt 0 ]; then
     MANAGER=''
     case "$PLATFORM" in
@@ -424,7 +513,6 @@ if [ "${#MANAGER_PACKAGES[@]}" -gt 0 ]; then
         arch) MANAGER=pacman ;;
         debian) MANAGER=apt-get ;;
     esac
-
     if ! command -v "$MANAGER" >/dev/null 2>&1; then
         printf '%s\n' "Required package manager is not installed: $MANAGER" >&2
         exit 1
@@ -443,11 +531,18 @@ if [ "${#MANAGER_PACKAGES[@]}" -gt 0 ]; then
         done
         [ "$PREFLIGHT_FAILURE" = false ] || exit 1
     fi
-    if [ "$USE_SUDO" = true ] && [ "$PLATFORM" != macos ] && ! command -v sudo >/dev/null 2>&1; then
-        printf '%s\n' "sudo is required for $PLATFORM dependency installation; use --no-sudo for a supported local recipe" >&2
-        exit 1
+    if [ "$USE_SUDO" = true ] && [ "$PLATFORM" != macos ]; then
+        user_id="$(id -u)" || exit 1
+        if [ "$user_id" -ne 0 ]; then
+            if ! command -v sudo >/dev/null 2>&1; then
+                printf '%s\n' "sudo is required for $PLATFORM dependency installation; use --no-sudo for a supported local recipe" >&2
+                exit 1
+            fi
+            PRIVILEGE_COMMAND=(sudo)
+        fi
     fi
 fi
+
 if [ "$SOURCE_STOW" = true ]; then
     printf '%s\n' 'Delegating stow to its standalone source installer without sudo'
     "$SOURCE_STOW_INSTALLER" --prefix "$HOME/.local"
@@ -467,45 +562,76 @@ if [ "$SOURCE_TMUX" = true ]; then
     fi
 fi
 
-for tool in "${LOCAL_TOOLS[@]}"; do
-    case "$tool" in
-        stow|tmux) continue ;;
-    esac
-    printf '%s\n' "Building $tool from its pinned source revision"
-    install_local_tool "$tool"
-    status=$?
-    if [ "$status" -ne 0 ]; then
-        printf '%s\n' "Local build failed for $tool (status $status)" >&2
-        exit "$status"
-    fi
-done
-
-if [ "${#MANAGER_PACKAGES[@]}" -gt 0 ]; then
-    printf '%s\n' "Installing package(s): ${MANAGER_PACKAGES[*]}"
-    case "$PLATFORM" in
-        macos)
-            brew install "${MANAGER_PACKAGES[@]}"
-            ;;
-        arch)
-            sudo pacman -S --needed --noconfirm "${MANAGER_PACKAGES[@]}"
-            ;;
-        debian)
-            sudo apt-get install -y "${MANAGER_PACKAGES[@]}"
-            ;;
-    esac
-    status=$?
-    if [ "$status" -ne 0 ]; then
-        printf '%s\n' "Package manager failed (status $status)" >&2
-        exit "$status"
+if [ "${#LOCAL_TOOLS[@]}" -gt 0 ]; then
+    printf '%s\n' "Installing local tool(s) without sudo: ${LOCAL_TOOLS[*]}"
+    for tool in "${LOCAL_TOOLS[@]}"; do
+        case "$tool" in
+            stow|tmux) continue ;;
+            go|uv|neovim) printf '%s\n' "Installing $tool from its official release archive" ;;
+            tree-sitter) printf '%s\n' 'Installing Tree-sitter with its standalone compatibility-aware installer' ;;
+            *) printf '%s\n' "Building $tool from its pinned source revision" ;;
+        esac
+        install_local_tool "$tool"
+        status=$?
+        if [ "$status" -ne 0 ]; then
+            printf '%s\n' "Local installation failed for $tool (status $status)" >&2
+            exit "$status"
+        fi
+    done
+    # Continue to the native manager only when packages are actually queued.
+    if [ "${#MANAGER_PACKAGES[@]}" -eq 0 ]; then
+        POST_FAILURE=false
+        for tool in "${MISSING_TOOLS[@]}"; do
+            if ! is_tool_installed "$tool"; then
+                printf '%s\n' "Local installation completed but $tool is unavailable" >&2
+                POST_FAILURE=true
+            fi
+        done
+        [ "$POST_FAILURE" = false ] || exit 1
+        printf '%s\n' 'Local dependency installation complete.'
+        exit 0
     fi
 fi
 
-# Do not claim success merely because an installer returned zero. Verify every
-# requested tool after both source and package-manager installations.
+printf '%s\n' "Installing package(s): ${MANAGER_PACKAGES[*]}"
+case "$PLATFORM" in
+    macos)
+        if brew install "${MANAGER_PACKAGES[@]}"; then
+            :
+        else
+            status=$?
+            printf '%s\n' "Package manager failed (status $status)" >&2
+            exit "$status"
+        fi
+        ;;
+    arch)
+        if "${PRIVILEGE_COMMAND[@]}" pacman -S --needed --noconfirm "${MANAGER_PACKAGES[@]}"; then
+            :
+        else
+            status=$?
+            printf '%s\n' "Package manager failed (status $status)" >&2
+            exit "$status"
+        fi
+        ;;
+    debian)
+        if "${PRIVILEGE_COMMAND[@]}" apt-get install -y "${MANAGER_PACKAGES[@]}"; then
+            :
+        else
+            status=$?
+            printf '%s\n' "Package manager failed (status $status)" >&2
+            exit "$status"
+        fi
+        ;;
+esac
+
+
+# Do not claim success merely because a manager returned zero.  Verify every
+# requested command after the transaction, preserving the manager's truthful
+# failure semantics.
 POST_FAILURE=false
-for tool in "${SPECIFIC_PACKAGES[@]}"; do
+for tool in "${MISSING_TOOLS[@]}"; do
     if ! is_tool_installed "$tool"; then
-        printf '%s\n' "Dependency installation reported success but $tool is unavailable" >&2
+        printf '%s\n' "Package manager reported success but $tool is unavailable" >&2
         POST_FAILURE=true
     fi
 done

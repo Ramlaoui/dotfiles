@@ -11,11 +11,13 @@ cd ~/dotfiles
 ./install.sh deps --auto-yes
 ./install.sh sync --dry-run
 ./install.sh sync
+./install.sh plugins
 ```
 
 `./install.sh` defaults to **sync only** and requires GNU Stow already in `PATH`.
-`./install.sh all` installs dependencies before linking the default packages.
-`make` shows help; `make sync`, `make deps`, and `make install` select these phases.
+`./install.sh all` installs dependencies, links the default packages, then installs
+TPM and missing tmux plugins. `make` shows help; `make sync`, `make deps`,
+`make plugins`, and `make install` select these phases.
 
 Select packages or tools explicitly:
 
@@ -26,11 +28,44 @@ Select packages or tools explicitly:
 ./install.sh sync --with-omarchy
 ```
 
-All selected destinations are checked before linking. Existing conflicting files
-are not adopted, overwritten, or deleted; a conflict or command failure exits
-nonzero. Move conflicting configuration aside deliberately, then retry. A dry-run
-creates no target directories. A failure during actual linking can leave earlier
-successful operations linked; correct the cause and rerun.
+All selected destinations are checked before linking. By default, existing
+conflicting files are not adopted, overwritten, or deleted; sync exits nonzero.
+Move conflicting configuration aside deliberately, or opt into backups:
+
+```bash
+./install.sh sync --backup-conflicts --dry-run bash
+./install.sh sync --backup-conflicts bash
+```
+
+`--backup-conflicts` moves only conflicting regular files and leaf symlinks
+before Stowing the selected packages. Correct links and unrelated files are
+left alone. Directories, blocking parent paths, special files, and competing
+package destinations still require manual resolution. No settings are merged:
+the repository version becomes active; review the backup for settings to retain.
+
+Backups live in a private, unique
+`$HOME/.local/state/dotfiles/backups/invocation.XXXXXX/` directory, printed during
+sync. Its `files/` subtree preserves original absolute paths, and `manifest`
+contains alternating original and backup paths, each terminated by a NUL byte.
+Symlinks are moved as links, without copying their targets; a relative link may
+not resolve while stored in the backup. No backup directory is created when
+there are no conflicts. Backups are retained until you remove them deliberately.
+Backup storage paths must not traverse symlinks, including in the home-directory
+prefix; use a physical home path if yours is symlinked.
+
+A dry-run changes neither configuration nor backup storage. Backup-mode previews
+simulate Stow against private targets; actual sync checks the real targets again
+after moving conflicts. If backup-mode sync fails or receives a handled signal,
+it attempts to remove newly installed links and empty directories and restore
+displaced files. Recovery will not replace an occupied destination; failures are
+reported with the backup location. This is best-effort recovery, not protection
+against power loss, `SIGKILL`, or concurrent configuration changes.
+
+To restore manually, use the original/backup pair in the manifest: verify the
+original path is still the installed repository link, remove that link, then move
+the backup to its original path. Do not overwrite a file changed since sync.
+Without `--backup-conflicts`, a failure during actual linking can still leave
+earlier successful operations linked; correct the cause and rerun.
 
 Root files target `$HOME`; configuration subtrees target
 `${XDG_CONFIG_HOME:-$HOME/.config}`. macOS VS Code targets
@@ -44,18 +79,28 @@ your login shell, install plugins, or apply desktop defaults. Restart applicatio
 or reload their configuration deliberately after reviewing the links. Shell
 plugins must be installed separately; shell startup never downloads them.
 
-## Dependencies
+`./install.sh plugins` requires Git, tmux, and the synced tmux configuration.
+It bootstraps TPM from a pinned revision into
+`${XDG_CONFIG_HOME:-$HOME/.config}/tmux/plugins/tpm` and uses TPM's CLI to install
+missing declared plugins. Existing TPM and plugin checkouts are preserved and
+never updated or deleted by this phase. Installation uses a temporary tmux
+server without loading the configuration or changing running sessions. Errors
+return nonzero; `all` stops if dependencies, sync, or plugin installation fail.
+Plugin downloads require network access. Reload tmux with prefix+r afterward to
+activate them; prefix+I remains available for subsequent TPM installations.
 
 `scripts/installs/core-dependency.sh --help` lists canonical tool names. Native
-package adapters translate them into platform package names and preserve argument
-boundaries and failure statuses. Git LFS is included because the Git configuration
-uses its filters. `uv` and `blesh` are optional.
+package adapters translate them into platform package names and preserve
+argument boundaries and failure statuses. Git LFS is included because the Git
+configuration uses its filters. `uv` is a core dependency; `delta` and `blesh`
+are optional. Git uses its standard pager and interactive diff display without
+requiring delta.
 
-`--no-sudo` never invokes sudo. Missing tools without a supported local recipe fail
-explicitly rather than attempting a privileged installation. Stow and tmux delegate
-to the standalone source installers below; other local recipes use pinned
-revisions. Build failures propagate. Not every core dependency has a local recipe.
-Bootstrap scripts are not fetched and piped into a shell.
+`--no-sudo` never invokes sudo. Missing tools without a supported local recipe
+fail explicitly rather than attempting a privileged installation. Stow, tmux,
+Go, uv, Neovim, and Tree-sitter delegate to standalone installers; fzf retains
+its pinned source build. Failures propagate. Not every core dependency has a
+local recipe. Bootstrap scripts are not fetched and piped into a shell.
 
 On macOS, explicitly requesting `blesh` uses its pinned user-local source recipe,
 including with `--no-sudo`. Install GNU awk with `brew install gawk` first, then
@@ -105,14 +150,99 @@ build directory and stages its files before copying into the chosen prefix.
 The final copy is not an atomic transaction. Neither installer changes shell
 configuration or restarts a running tmux. Network access is required.
 
-The two entrypoints own their recipes. `scripts/installs/source-common.sh` only
-shares common installation mechanics; there is no combined installer or recipe
-registry.
+The standalone entrypoints own their recipes. `scripts/installs/source-common.sh`
+only shares common installation mechanics; there is no combined installer or
+recipe registry.
 
 The general `./install.sh deps --no-sudo stow tmux` path calls these same scripts
 for missing tools. Use the standalone commands above to upgrade an already
 installed version. Change PATH deliberately to select the new binaries.
 Prefixes must be absolute paths without whitespace (an upstream build limitation).
+
+### Official Go and fzf bootstrap (no sudo)
+
+```bash
+# Install the complete Go distribution into ~/.local/lib and managed links into
+# ~/.local/bin; no shell startup files are changed.
+bash scripts/misc/install_go.sh
+export PATH="$HOME/.local/bin:$PATH"
+go version
+
+# On Linux, including distro environments without a native adapter (such as
+# SLES), this bootstraps Go first when fzf is missing, then builds the
+# pinned fzf revision locally without sudo.
+./install.sh deps --no-sudo --auto-yes fzf
+fzf --version
+
+# Choose a prefix or exact stable release:
+bash scripts/misc/install_go.sh --prefix "$HOME/local" --version 1.25.1
+```
+
+Go releases are selected from the official stable version endpoint and their
+archive SHA-256 is matched against official `go.dev` release metadata before
+extraction. The full versioned GOROOT remains intact under `PREFIX/lib`; only
+managed `go` and `gofmt` symlinks are placed in `PREFIX/bin`. The installer
+never sets `GOROOT` or edits `PATH`; add `PREFIX/bin` to `PATH` deliberately.
+Linux and macOS amd64/arm64 are supported. Prefixes must be absolute paths
+without whitespace. A regular file, directory, or unrelated symlink already
+occupying either managed binary name is rejected without clobbering it.
+
+The no-sudo Linux path does not inspect or impersonate a distro package manager:
+it uses only deterministic local recipes. Missing Go is the only implicit fzf
+prerequisite it bootstraps; Git and make must already be available. Other
+unsupported recipes still fail before mutation.
+
+The pinned fzf 0.74.0 recipe installs its binary at
+`$HOME/.local/bin/fzf` and its Bash integration scripts under
+`$HOME/.local/share/fzf/shell/`: `completion.bash` and `key-bindings.bash`.
+Rerun `./install.sh deps --no-sudo --auto-yes fzf` to repair an older managed
+install that contains only the binary. The recipe does not edit shell startup
+files or change the fzf pin.
+
+### User-local uv and Neovim toolchain
+
+```bash
+# Works without a distro package manager, including SLES.
+# Requesting Neovim also includes its Tree-sitter CLI dependency.
+./install.sh deps --no-sudo --auto-yes uv neovim
+export PATH="$HOME/.local/bin:$PATH"
+uv --version
+nvim --version
+tree-sitter --version
+
+# Standalone installs also accept a prefix and an exact version.
+bash scripts/misc/install_uv.sh --prefix "$HOME/local" --version 0.12.10
+bash scripts/misc/install_neovim.sh --prefix "$HOME/local" --version 0.12.5
+bash scripts/misc/install_tree_sitter.sh --prefix "$HOME/local" --version 0.27.0 --jobs 2
+```
+
+uv, Neovim, and Tree-sitter use user-local installers even in native
+package-manager runs. The tracked editor configuration requires Neovim 0.12+
+and Tree-sitter CLI 0.26.1+; older or nonfunctional binaries do not satisfy the
+dependency check. uv itself does not require a system Python. Python versions
+needed by uv-managed projects can be provisioned by uv separately.
+
+New release archives are checked against official SHA-256 metadata before
+extraction or execution. Neovim's complete `bin`, `lib`, and `share` runtime
+stays together under `PREFIX/lib`; uv and Tree-sitter also keep versioned roots
+there. `PREFIX/bin` contains managed links. Unrelated files, links, and release
+roots are refused rather than overwritten.
+
+Tree-sitter's official Linux binary can require a newer glibc than the host
+provides. In that case, its installer builds the **same version** with
+`cargo install --locked`. A native C compiler must already be available (`CC`
+or `cc`). Compatible existing Rust is reused; otherwise only Cargo, rustc,
+and rust-std are temporarily installed from checksum-verified official Rust
+components. Temporary toolchains and build state are removed, without editing
+Rust, rustup, or shell configuration. `--jobs` or `CARGO_BUILD_JOBS` bounds the
+source build. A failed checksum or download never triggers this fallback.
+
+Put `PREFIX/bin` on PATH **before** launching Neovim so LazyVim finds the
+compatible CLI instead of downloading another copy through Mason. If an
+existing Mason installation already contains an incompatible `tree-sitter-cli`,
+remove that package with `:MasonUninstall tree-sitter-cli`, then restart Neovim.
+The installers do not modify Mason or plugin state; first-launch plugin
+installation still needs Git, network access, and a working C compiler.
 
 ## Configuration ownership
 
@@ -129,9 +259,14 @@ Prefixes must be absolute paths without whitespace (an upstream build limitation
   Omarchy theme adapter. Launching Neovim can bootstrap the pinned lazy.nvim
   revision and install missing plugins; sync itself does not run Neovim or install
   its plugins. Lazy also checks for plugin updates.
-- `tmux/.config/tmux/scripts/`: installed sidebar/worktree and pane borrowing/return
-  helpers (tmux and fzf required for interactive pane selection). Optional
-  tmux-switcher configuration uses `TMUX_SWITCHER_PATH`, not a host-specific path.
+- `tmux/.config/tmux/scripts/`: installed worktree and pane borrowing/return
+  helpers (tmux and fzf required for interactive pane selection).
+- `tmux-switcher` is installed through TPM (`Ramlaoui/tmux-switcher`) and requires
+  `uv`, a recent `fzf` (verified with 0.74.3; 0.56.0 cannot open the picker),
+  and Python 3.11+ (which uv can provision). Reload tmux with
+  prefix+r, then press prefix+I to install plugins. Prefix+Ctrl-J opens the
+  switcher with pane previews; before the plugin is installed, the same key
+  opens a basic fzf session picker. The prefix is Ctrl-Space.
 - `zen/.config/zen/README.md`: manual, locked profile patching and backup restoration.
 ## OMP preferences
 
@@ -163,6 +298,29 @@ Credentials, provider endpoints and identifiers, model roles, approval/yolo
 policy, command or agent rules, prompts, extensions, session/history databases,
 logs, caches, and other runtime state are intentionally excluded. Keep those
 machine-local and restore or migrate them separately.
+
+## OMP context defaults
+
+`scripts/installs/omp-context-defaults.sh` restores one behavioral OMP
+setting: `compaction.thresholdTokens=272000`. This is deliberately not part
+of `scripts/installs/omp-preferences.yml` — that template is a closed,
+cosmetics-only allowlist, and a compaction threshold is runtime behavior, not
+a UI preference.
+
+The default (unset) threshold lets a session grow to roughly 85% of a
+model's raw context window before OMP compacts it. `272000` matches the
+point at which several Codex-family models roughly double their per-token
+price (their `cost.longContext` tier) and keeps sessions well clear of
+context rot — degraded recall as token count grows, well within the
+advertised window (see Anthropic's [Effective context engineering for AI
+agents](https://www.anthropic.com/engineering/effective-context-engineering-for-ai-agents)).
+
+It is a single global knob shared by every model, idempotent, and not wired
+into `install.sh`; run it manually after installing OMP:
+
+```bash
+scripts/installs/omp-context-defaults.sh
+```
 
 ## Desktop safety
 
