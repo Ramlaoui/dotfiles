@@ -41,3 +41,15 @@ do
   end
 end
 
+-- LazyVim turns clipboard sync off over SSH. In tmux, yanks reach the laptop anyway:
+-- load-buffer -w forwards them to the terminal with OSC 52. Paste reads tmux's buffer
+-- instead of asking the terminal for its clipboard, which prompts on every paste.
+if vim.env.TMUX then
+  vim.opt.clipboard = "unnamedplus"
+  vim.g.clipboard = {
+    name = "tmux",
+    copy = { ["+"] = { "tmux", "load-buffer", "-w", "-" }, ["*"] = { "tmux", "load-buffer", "-w", "-" } },
+    paste = { ["+"] = { "tmux", "save-buffer", "-" }, ["*"] = { "tmux", "save-buffer", "-" } },
+  }
+end
+
