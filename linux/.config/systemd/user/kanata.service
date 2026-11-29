@@ -8,7 +8,9 @@ Environment=PATH=%h/.cargo/bin:/usr/local/bin:/usr/local/sbin:/usr/bin:/bin
 # Use exec-style systemd argument handling rather than a shell command
 # substitution.  This avoids PATH text becoming executable shell syntax.
 ExecStart=/usr/bin/env kanata --cfg %E/kanata/config.kbd
-Restart=on-failure
+# Restart=always: earlyoom kills with SIGTERM, which on-failure treats as clean.
+Restart=always
+RestartSec=2
 
 [Install]
 WantedBy=default.target
