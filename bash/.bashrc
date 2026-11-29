@@ -12,8 +12,11 @@ _shell_config=${XDG_CONFIG_HOME:-${HOME:-.}/.config}/shell
 [[ $- != *i* ]] && return
 
 # Load ble.sh early so it can wrap the readline-compatible settings below.
-if [[ -r "${XDG_DATA_HOME:-${HOME:-.}/.local/share}/blesh/ble.sh" ]]; then
-    source -- "${XDG_DATA_HOME:-${HOME:-.}/.local/share}/blesh/ble.sh" --attach=none
+# Delay ble.sh in background tmux panes so restored layouts can start cheaply.
+_lazyble_path=${XDG_DATA_HOME:-${HOME:-.}/.local/share}/blesh/ble.sh
+if [[ -r $_lazyble_path ]] && { [[ -z ${TMUX_PANE-} ]] ||
+    [[ $(tmux display -p -t "$TMUX_PANE" '#{pane_active}#{window_active}#{session_attached}' 2>/dev/null) == 11[1-9]* ]]; }; then
+    source -- "$_lazyble_path" --attach=none
 fi
 
 # Shared aliases/functions are optional when only Bash is deployed.
@@ -41,19 +44,18 @@ if [[ -r /etc/bash_completion ]]; then
     source -- /etc/bash_completion
 fi
 
-if command -v fzf >/dev/null 2>&1; then
-    if [[ ${BLE_VERSION-} ]]; then
-        ble-import -d integration/fzf-completion
-        ble-import -d integration/fzf-key-bindings
-    else
-        source <(fzf --bash)
-    fi
+if [[ -z ${BLE_VERSION-} ]] && command -v fzf >/dev/null 2>&1; then
+    source <(fzf --bash)
 fi
 
 [[ ${BLE_VERSION-} || ! -r "${HOME:-.}/.fzf.bash" ]] || source -- "${HOME:-.}/.fzf.bash"
 [[ ! -r "${HOME:-.}/.local/bin/env" ]] || source -- "${HOME:-.}/.local/bin/env"
 
-if [[ ${BLE_VERSION-} ]]; then
+_lazyble_setup() {
+    if command -v fzf >/dev/null 2>&1; then
+        ble-import -d integration/fzf-completion
+        ble-import -d integration/fzf-key-bindings
+    fi
     ble-bind -m vi_imap -f 'C-m' 'accept-line syntax'
     ble-bind -m vi_imap -f 'RET' 'accept-line syntax'
     ble-bind -m vi_imap -f 'C-j' 'accept-line syntax'
@@ -63,6 +65,21 @@ if [[ ${BLE_VERSION-} ]]; then
     ble-bind -m vi_imap -f 'C-c' discard-line
     ble-bind -m vi_nmap -f 'C-c' discard-line
     ble-attach
+}
+
+if [[ ${BLE_VERSION-} ]]; then
+    _lazyble_setup
+elif [[ -r $_lazyble_path ]]; then
+    # Deferred: the first prompt is the shell starting; the second follows a command.
+    # Runs at top level (not in a function) so ble.sh's globals stay global.
+    _lazyble_prompts=0
+    _lazyble_prompt='if ((++_lazyble_prompts == 2)); then source -- "$_lazyble_path" --attach=none && _lazyble_setup; fi'
+    if (( BASH_VERSINFO[0] > 5 || (BASH_VERSINFO[0] == 5 && BASH_VERSINFO[1] >= 1) )); then
+        PROMPT_COMMAND+=("$_lazyble_prompt")
+    else
+        PROMPT_COMMAND="${PROMPT_COMMAND:+$PROMPT_COMMAND$'\n'}$_lazyble_prompt"
+    fi
+    unset _lazyble_prompt
 fi
 
 unset _shell_config _shell_bash_config
