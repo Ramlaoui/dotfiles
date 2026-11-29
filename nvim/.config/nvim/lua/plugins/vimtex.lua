@@ -3,6 +3,8 @@ local tectonic_fallback = false
 return {
   {
     "lervag/vimtex",
+    -- VimTeX releases after 2.18 require Neovim 0.12.4.
+    tag = vim.fn.has("nvim-0.12.4") == 0 and "v2.18" or nil,
     tag = "v2.18",
     ft = { "tex", "plaintex", "context" },
     init = function()
