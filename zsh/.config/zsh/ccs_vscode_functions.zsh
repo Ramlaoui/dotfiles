@@ -38,6 +38,8 @@ function _ccs_use_vscode_claude_profile() (
     local tmp_error
     local backup_path
 
+    umask 077
+
     if [ -z "$profile" ]; then
         echo "usage: _ccs_use_vscode_claude_profile <profile>"
         return 1
