@@ -75,6 +75,11 @@
 ;; You can also try 'gd' (or 'C-c c d') to jump to their definition and see how
 ;; they are implemented.
 
+;; Increase the garbage collection threshold to 100MB
+(setq gc-cons-threshold 100000000) ;; 100mb
+(setq read-process-output-max (* 1024 1024)) ;; 1mb
+
+
 (use-package org-super-agenda
 :after org-agenda
 
@@ -102,3 +107,67 @@
   :config
   (claude-code-ide-emacs-tools-setup)
   )
+
+;; accept completion from copilot and fallback to company
+(use-package! copilot
+  :hook (prog-mode . copilot-mode)
+  :bind (:map copilot-completion-map
+              ("<tab>" . 'copilot-accept-completion)
+              ("TAB" . 'copilot-accept-completion)
+              ("C-TAB" . 'copilot-accept-completion-by-word)
+              ("C-<tab>" . 'copilot-accept-completion-by-word)
+              ("C-n" . 'copilot-next-completion)
+              ("C-p" . 'copilot-previous-completion))
+
+  :config
+  (add-to-list 'copilot-indentation-alist '(prog-mode 2))
+  (add-to-list 'copilot-indentation-alist '(org-mode 2))
+  (add-to-list 'copilot-indentation-alist '(text-mode 2))
+  (add-to-list 'copilot-indentation-alist '(closure-mode 2))
+  (add-to-list 'copilot-indentation-alist '(emacs-lisp-mode 2)))
+
+
+;; LSP configuration for Doom Emacs
+;; Since you're using :tools lsp module, configure it with after!
+(after! lsp-mode
+  ;; Set prefix for lsp-command-keymap
+  (setq lsp-keymap-prefix "C-c l"))
+
+;; TRAMP optimizations
+(after! tramp
+  ;; Use SSH by default
+  (setq tramp-default-method "ssh")
+
+  ;; ;; Faster - skip version control checks on remote files
+  ;; (setq vc-ignore-dir-regexp
+  ;;         (format "\\(%s\\)\\|\\(%s\\)"
+  ;;                 vc-ignore-dir-regexp
+  ;;                 tramp-file-name-regexp))
+
+  ;; Reuse SSH connections
+  (setq tramp-use-ssh-controlmaster-options t)
+
+  ;; Optional: increase verbosity for debugging (0-10)
+  ;; (setq tramp-verbose 6)
+  )
+
+;; Vertico configuration for better completion
+(after! vertico
+  ;; Enable cycling through candidates
+  (setq vertico-cycle t)
+  )
+
+;; Enable which-key for displaying available keybindings
+(use-package! which-key
+  :config
+  (which-key-mode)
+  (setq which-key-idle-delay 0.3)
+  )
+
+;; Enable evil-anzu for enhanced search feedback
+(use-package! evil-anzu
+  :after evil
+  )
+
+(after! dired
+  (require 'dired-x))
