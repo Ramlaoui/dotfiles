@@ -51,6 +51,15 @@ curssh() {
     command cursor --remote "ssh-remote+$host" "$new_dir"
 }
 
+vsc-link() {
+    local helper="${XDG_CONFIG_HOME:-$HOME/.config}/zsh/scripts/vscode-remote-link"
+    if [[ ! -x "$helper" ]]; then
+        print -u2 "vsc-link: helper not found or not executable: $helper"
+        return 1
+    fi
+    "$helper" "$@"
+}
+
 _latex_copy_template() {
     if (( $# != 2 )) || [[ -z "$2" || ! -d "$2" ]]; then
         print -u2 'latex template directory is not configured or does not exist'

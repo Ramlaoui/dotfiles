@@ -284,6 +284,15 @@ use latexdiff's default treatment without inline markup.
 
 ## OMP preferences
 
+`vsc-link` prints a terminal hyperlink to a path that opens in VS Code Remote-SSH.
+It is an optional helper at `zsh/.config/zsh/scripts/vscode-remote-link`, loaded
+through the modern `.zsh_functions` layout. Set `TMUX_OPENER_SSH_HOST` or
+`VSCODE_SSH_HOST` to the SSH alias used by VS Code, or pass `--host ALIAS`
+explicitly; the helper never guesses from `HOSTNAME` or the machine name.
+Use `vsc-link --raw PATH` for the `vscode://` URI or `vsc-link --debug PATH` for
+diagnostics. Paths and labels are escaped before they are placed in a terminal
+hyperlink.
+
 The public OMP preferences template is `scripts/installs/omp-preferences.yml`.
 It contains only a small, closed set of UI preferences (symbol, composer,
 status-line, scrollback, and display choices). It is hand-curated, not an export

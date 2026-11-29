@@ -4,6 +4,7 @@ import stat
 import subprocess
 import tempfile
 import unittest
+import urllib.parse
 from pathlib import Path
 
 
@@ -11,6 +12,7 @@ ROOT = Path(__file__).resolve().parents[1]
 SHELL_FUNCTIONS = ROOT / "shell/.config/shell/functions"
 SHELL_ENV = ROOT / "shell/.config/shell/env"
 SHELL_ALIASES = ROOT / "shell/.config/shell/aliases"
+VSCODE_REMOTE_LINK = ROOT / "zsh/.config/zsh/scripts/vscode-remote-link"
 
 
 def run_shell(script, *args, env=None, shell="/bin/bash"):
@@ -24,6 +26,72 @@ def run_shell(script, *args, env=None, shell="/bin/bash"):
 
 
 class ShellSafetyTests(unittest.TestCase):
+    def test_vscode_remote_link_requires_explicit_host_and_uses_modern_zsh_layout(self):
+        with tempfile.TemporaryDirectory() as root:
+            root = Path(root)
+            target = root / "folder with spaces" / "file name.txt"
+            target.parent.mkdir()
+            target.write_text("test\n", encoding="utf-8")
+            env = os.environ | {
+                "HOME": str(root / "home"),
+                "XDG_CONFIG_HOME": str(root / "config"),
+            }
+            env.pop("HOSTNAME", None)
+            env.pop("TMUX_OPENER_SSH_HOST", None)
+            env.pop("VSCODE_SSH_HOST", None)
+
+            missing_host = subprocess.run(
+                [str(VSCODE_REMOTE_LINK), "--raw", str(target)],
+                env=env,
+                text=True,
+                capture_output=True,
+                check=False,
+            )
+            self.assertEqual(missing_host.returncode, 2)
+            self.assertIn("pass --host", missing_host.stderr)
+
+            env["VSCODE_SSH_HOST"] = "generic-host"
+            linked = subprocess.run(
+                [str(VSCODE_REMOTE_LINK), "--raw", str(target)],
+                env=env,
+                text=True,
+                capture_output=True,
+                check=False,
+            )
+            self.assertEqual(linked.returncode, 0, linked.stderr)
+            encoded_path = urllib.parse.quote(str(target), safe="/:._-~")
+            self.assertEqual(
+                linked.stdout.strip(),
+                f"vscode://vscode-remote/ssh-remote+generic-host{encoded_path}",
+            )
+            self.assertNotIn("HOSTNAME", linked.stdout)
+
+            zsh = shutil.which("zsh")
+            if not zsh:
+                return
+            config = root / "config"
+            (config / "zsh/scripts").mkdir(parents=True)
+            shutil.copy2(ROOT / "zsh/.config/zsh/.zsh_functions", config / "zsh/.zsh_functions")
+            shutil.copy2(VSCODE_REMOTE_LINK, config / "zsh/scripts/vscode-remote-link")
+            result = subprocess.run(
+                [
+                    zsh,
+                    "-d",
+                    "-f",
+                    "-c",
+                    'source "$1"; vsc-link --host generic-host --raw "$2"',
+                    "zsh",
+                    str(config / "zsh/.zsh_functions"),
+                    str(target),
+                ],
+                env=env,
+                text=True,
+                capture_output=True,
+                check=False,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.stdout.strip(), linked.stdout.strip())
+
     def test_tmpclean_refuses_unsafe_targets_and_cleans_private_target(self):
         with tempfile.TemporaryDirectory() as root:
             root = Path(root)

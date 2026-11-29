@@ -1,0 +1,76 @@
+#!/usr/bin/env python3
+"""Print a VS Code Remote-SSH link for a path on the current host."""
+
+import argparse
+import os
+import shlex
+import sys
+import urllib.parse
+
+
+def host_from_environment() -> str | None:
+    for name in ("TMUX_OPENER_SSH_HOST", "VSCODE_SSH_HOST"):
+        if value := os.environ.get(name):
+            return value
+    return None
+
+
+def safe_label(value: str) -> str:
+    return "".join(
+        character if 0x20 <= ord(character) < 0x7F else f"\\x{ord(character):02x}"
+        for character in value
+    )
+
+
+def build_uris(target: str, host: str | None = None) -> tuple[str, str, str, bool]:
+    path = os.path.abspath(os.path.expanduser(target or "."))
+    label_path = safe_label(path)
+    is_folder = os.path.isdir(path)
+    if is_folder and not path.endswith("/"):
+        path += "/"
+
+    host = host or host_from_environment()
+    if not host:
+        raise ValueError("set TMUX_OPENER_SSH_HOST or VSCODE_SSH_HOST, or pass --host")
+    if any(character.isspace() for character in host):
+        raise ValueError("the SSH host must not contain whitespace")
+
+    host_q = urllib.parse.quote(host, safe="@.-_:")
+    path_q = urllib.parse.quote(path, safe="/:._-~")
+    uri = f"vscode://vscode-remote/ssh-remote+{host_q}{path_q}"
+    remote_uri = f"vscode-remote://ssh-remote+{host_q}{path_q}"
+    return uri, remote_uri, label_path, is_folder
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--host", help="explicit SSH host alias")
+    parser.add_argument("--raw", action="store_true", help="print only the vscode:// URI")
+    parser.add_argument(
+        "--debug",
+        action="store_true",
+        help="print URI diagnostics and the local code CLI equivalent",
+    )
+    parser.add_argument("path", nargs="?", default=".")
+    args = parser.parse_args()
+
+    try:
+        uri, remote_uri, label_path, is_folder = build_uris(args.path, args.host)
+    except ValueError as error:
+        parser.error(str(error))
+
+    if args.raw:
+        print(uri)
+    elif args.debug:
+        cli_arg = "--folder-uri" if is_folder else "--file-uri"
+        print(f"VS Code URL: {uri}")
+        print(f"Remote URI:  {remote_uri}")
+        print("Local CLI equivalent:")
+        print(f"  code {cli_arg} {shlex.quote(remote_uri)}")
+    else:
+        print(f"\033]8;;{uri}\033\\Open in VS Code: {label_path}\033]8;;\033\\")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
