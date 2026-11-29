@@ -19,3 +19,6 @@ build/
 *.fdb_latexmk
 *.fls
 *.gz
+
+# Machine-local Claude settings
+**/.claude/settings.local.json
