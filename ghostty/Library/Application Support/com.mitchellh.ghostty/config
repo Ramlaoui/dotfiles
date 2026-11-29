@@ -1,2 +1,4 @@
 macos-option-as-alt = true
+# Install Ghostty terminfo over SSH; fall back when the remote lacks tic.
+shell-integration-features = ssh-env,ssh-terminfo
 keybind = ctrl+h=text:\x1b]777;ctrlh\x07
