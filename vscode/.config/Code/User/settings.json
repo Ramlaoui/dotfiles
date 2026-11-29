@@ -1,4 +1,5 @@
 {
+    "workbench.colorTheme": "Tokyo Night",
     "editor.inlineSuggest.enabled": true,
 
     "keyboard.dispatch": "keyCode",
@@ -6,5 +7,5 @@
     "github.copilot.nextEditSuggestions.enabled": true,
 
     "containers.containerClient": "com.microsoft.visualstudio.containers.docker",
-    "containers.orchestratorClient": "com.microsoft.visualstudio.orchestrators.dockercompose",
+    "containers.orchestratorClient": "com.microsoft.visualstudio.orchestrators.dockercompose"
 }

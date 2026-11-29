@@ -17,7 +17,7 @@
 )
 
 (defalias
-  cap (tap-hold 200 200 esc lctl)
+  cap (tap-hold-press 200 200 esc lctl)
   hyper (tap-hold 200 200 tab (multi lctl lalt lsft lmet))
 )
 
