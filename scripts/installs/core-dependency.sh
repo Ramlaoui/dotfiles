@@ -292,12 +292,22 @@ local_recipe_supported() {
             done
             ;;
         blesh)
-            for prerequisite in git make; do
+            for prerequisite in git make gawk; do
                 command -v "$prerequisite" >/dev/null 2>&1 || {
                     printf '%s\n' "Missing local-build prerequisite for blesh: $prerequisite" >&2
+                    if [ "$PLATFORM" = macos ] && [ "$prerequisite" = gawk ]; then
+                        printf '%s\n' 'Install it with: brew install gawk' >&2
+                    fi
                     return 1
                 }
             done
+            case "$(make --version 2>/dev/null)" in
+                *"GNU Make"*) ;;
+                *)
+                    printf '%s\n' 'GNU make is required to build blesh; make must resolve to GNU make' >&2
+                    return 1
+                    ;;
+            esac
             ;;
         *)
             printf '%s\n' "No supported deterministic local recipe for $tool" >&2
@@ -394,7 +404,18 @@ install_local_tool() {
             clone_pinned_source "https://github.com/akinomyoga/ble.sh.git" "1a5c451c8baa71439a6be4ea0f92750de35a7620" "$source_dir"
             status=$?
             [ "$status" -eq 0 ] || return "$status"
-            (cd "$source_dir" && make install PREFIX="$HOME/.local")
+            git -C "$source_dir" submodule update --init --depth 1 -- contrib
+            status=$?
+            [ "$status" -eq 0 ] || return "$status"
+            # Make treats whitespace in target paths as separators. Stage using
+            # a relative path, then copy to the user's possibly spaced XDG path.
+            (cd "$source_dir" && make install INSDIR=out-install)
+            status=$?
+            [ "$status" -eq 0 ] || return "$status"
+            mkdir -p "${XDG_DATA_HOME:-$HOME/.local/share}/blesh"
+            status=$?
+            [ "$status" -eq 0 ] || return "$status"
+            cp -R "$source_dir/out-install/." "${XDG_DATA_HOME:-$HOME/.local/share}/blesh/"
             status=$?
             [ "$status" -eq 0 ] || return "$status"
             ;;
@@ -433,7 +454,9 @@ for tool in "${SPECIFIC_PACKAGES[@]}"; do
     # Keep the editor/tool versions compatible with the tracked configuration
     # rather than relying on distribution package versions or system Python.
     case "$tool" in uv|neovim|tree-sitter) LOCAL_MODE=true ;; esac
-    if [ "$USE_SUDO" = false ]; then
+    if [ "$PLATFORM" = macos ] && [ "$tool" = blesh ]; then
+        LOCAL_MODE=true
+    elif [ "$USE_SUDO" = false ]; then
         if [ "$PLATFORM" != macos ] || \
            [ "$tool" = stow ] || [ "$tool" = tmux ] || \
            [ "$tool" = go ] || [ "$tool" = fzf ]; then
