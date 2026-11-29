@@ -268,6 +268,20 @@ installation still needs Git, network access, and a working C compiler.
   switcher with pane previews; before the plugin is installed, the same key
   opens a basic fzf session picker. The prefix is Ctrl-Space.
 - `zen/.config/zen/README.md`: manual, locked profile patching and backup restoration.
+
+In a VimTeX LaTeX buffer, `:OverleafReview` (localleader + `lr`) compares the
+current Overleaf project with saved local files, compiles a marked-up PDF locally,
+and opens it through the configured VimTeX viewer, including tmux-opener when its
+bridge is active. Save project buffers first. Requires `olcli`, `latexdiff`, and
+the selected VimTeX compiler (`tectonic` or `latexmk`). The project must already
+be linked/authenticated for `olcli diff`. Generated files stay under `.olcli-diff/`,
+which `olcli` excludes from uploads; no review file is uploaded to Overleaf.
+Re-run the command to refresh the comparison. The normal compile mapping is
+unchanged, and a failed build preserves the last successful review PDF.
+The bibliography renders normally without inline change markup, to avoid marking
+up generated bibliography commands during source flattening. TikZ pictures also
+use latexdiff's default treatment without inline markup.
+
 ## OMP preferences
 
 The public OMP preferences template is `scripts/installs/omp-preferences.yml`.

@@ -140,6 +140,117 @@ class NeovimTests(unittest.TestCase):
         )
         self.assertIn("fraction-ok", output)
 
+    def test_overleaf_review_async_pipeline(self):
+        for compiler in ("tectonic", "latexmk"):
+            with self.subTest(compiler=compiler):
+                output = self.run_lua(
+                    f'local compiler_name = {json.dumps(compiler)}\n'
+                    + r"""
+                    local root = vim.fn.tempname() .. " project with spaces"
+                    vim.fn.mkdir(root, "p")
+                    local source_root = compiler_name == "latexmk" and root .. "/tex" or root
+                    vim.fn.mkdir(source_root, "p")
+                    vim.fn.writefile({ "{}" }, root .. "/.olcli.json")
+                    vim.fn.executable = function() return 1 end
+                    vim.fn.eval = function() return "-lualatex" end
+                    local calls, messages, viewed = {}, {}, {}
+                    vim.system = function(argv, opts, callback)
+                      table.insert(calls, { argv = argv, opts = opts, callback = callback })
+                      return {}
+                    end
+                    vim.notify = function(message) table.insert(messages, message) end
+                    local original = vim.api.nvim_get_current_buf()
+                    vim.b.vimtex = {
+                      root = source_root, base = "main.tex", tex = source_root .. "/main.tex",
+                      compiler = {
+                        name = compiler_name, options = { "--configured-option" },
+                        executable = compiler_name == "latexmk" and { "latexmk-wrapper", "--wrapper-option" } or nil,
+                      },
+                    }
+                    vim.bo.filetype = "tex"
+                    require("plugins.vimtex")[1].config()
+                    assert(vim.fn.exists(":OverleafReview") == 2)
+                    vim.fn["vimtex#view#view"] = function(pdf)
+                      table.insert(viewed, pdf)
+                      assert(vim.api.nvim_get_current_buf() == original)
+                    end
+                    local final = root .. "/.olcli-diff/main-diff.pdf"
+                    vim.cmd.OverleafReview()
+                    vim.cmd.OverleafReview()
+                    assert(#calls == 1, "concurrent review must not start")
+                    assert(calls[1].opts.cwd == root)
+                    assert(vim.deep_equal(calls[1].argv, {
+                      "olcli", "diff", "--latexdiff", "--main", vim.fs.relpath(root, source_root .. "/main.tex"),
+                      "--output", root .. "/.olcli-diff/main-diff.tex",
+                      "--latexdiff-opt=--add-to-config=PICTUREENV=thebibliography;tabular",
+                    }), "review must never request --pdf or upload")
+                    vim.api.nvim_set_current_buf(vim.api.nvim_create_buf(true, false))
+                    calls[1].callback({ code = 0, stdout = "", stderr = "" })
+                    assert(vim.wait(1000, function() return #calls == 2 end))
+                    assert(calls[2].opts.cwd == source_root)
+                    if compiler_name == "tectonic" then
+                      assert(calls[2].argv[1] == "tectonic")
+                      assert(calls[2].argv[2] == "--configured-option")
+                      assert(vim.tbl_contains(calls[2].argv, "search-path=" .. root))
+                    else
+                      assert(calls[2].argv[1] == "latexmk-wrapper")
+                      assert(calls[2].argv[2] == "--wrapper-option")
+                      assert(calls[2].argv[3] == "--configured-option")
+                      assert(vim.tbl_contains(calls[2].argv, "-lualatex"))
+                    end
+                    local staged = root .. "/.olcli-diff/.build-main-diff/main-diff.pdf"
+                    vim.fn.writefile({ "%PDF-test" }, staged)
+                    calls[2].callback({ code = 0, stdout = "", stderr = "" })
+                    assert(vim.wait(1000, function() return #viewed == 1 end))
+                    assert(viewed[1] == final and vim.fn.filereadable(final) == 1)
+                    vim.api.nvim_set_current_buf(original)
+                    vim.cmd.OverleafReview()
+                    assert(#calls == 3, "success must release the running guard")
+                    calls[3].callback({ code = 0, stdout = "", stderr = "" })
+                    assert(vim.wait(1000, function() return #calls == 4 end))
+                    calls[4].callback({ code = 1, stdout = "", stderr = "compile failed" })
+                    assert(vim.wait(1000, function()
+                      return messages[#messages]:find("compile failed", 1, true) ~= nil
+                    end))
+                    assert(vim.fn.readfile(final)[1] == "%PDF-test")
+                    assert(#viewed == 1, "failed compile must not open an old PDF")
+                    vim.cmd.OverleafReview()
+                    assert(#calls == 5, "failure must release the running guard")
+                    calls[5].callback({ code = 1, stdout = "", stderr = "fetch failed" })
+                    assert(vim.wait(1000, function()
+                      return messages[#messages]:find("fetch failed", 1, true) ~= nil
+                    end))
+                    assert(#calls == 5, "failed fetch must not compile")
+                    vim.fn.delete(root, "rf")
+                    print("overleaf-review-ok")
+                    """
+                )
+                self.assertIn("overleaf-review-ok", output)
+
+    def test_overleaf_review_requires_saved_buffers(self):
+        output = self.run_lua(
+            r"""
+            local root = vim.fn.tempname()
+            vim.b.vimtex = {
+              root = root, base = "main.tex", tex = root .. "/main.tex",
+              compiler = { name = "tectonic", options = {} },
+            }
+            vim.bo.filetype = "tex"
+            require("plugins.vimtex")[1].config()
+            local child = vim.api.nvim_create_buf(true, false)
+            vim.api.nvim_buf_set_name(child, root .. "/sections/intro.tex")
+            vim.api.nvim_buf_set_lines(child, 0, -1, false, { "unsaved revision" })
+            local message
+            vim.notify = function(value) message = value end
+            vim.system = function() error("dirty buffers must block the review") end
+            vim.cmd.OverleafReview()
+            assert(message:find("Save your project buffers", 1, true))
+            assert(vim.bo[child].modified)
+            print("overleaf-dirty-ok")
+            """
+        )
+        self.assertIn("overleaf-dirty-ok", output)
+
     def test_subfig_condition_uses_tex_text_condition(self):
         output = self.run_lua(
             LUA_SNIPPET_STUBS
