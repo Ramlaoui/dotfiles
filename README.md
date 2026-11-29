@@ -336,6 +336,30 @@ into `install.sh`; run it manually after installing OMP:
 scripts/installs/omp-context-defaults.sh
 ```
 
+## tmux session restoration
+
+Keep tmux settings in `~/.config/tmux/tmux.conf`. Current tmux reads that
+file and `~/.tmux.conf`, so the compatibility file leaves startup to the
+XDG config. After TPM loads, the config restores Continuum's periodic save
+command if the theme removed it.
+
+To capture visible pane output, add this to your local
+`~/.config/tmux/tmux.local.conf`:
+
+```tmux
+set -g @resurrect-capture-pane-contents 'on'
+```
+
+On Linux, add the following to resume saved Claude Code and Codex conversations:
+
+```tmux
+set -g @resurrect-hook-post-save-layout '$HOME/.config/tmux/scripts/tmux-resurrect-agents'
+set -g @resurrect-processes 'ssh "~claude --resume" "~codex resume"'
+```
+
+Snapshots can contain screen output, local paths, and session IDs. Keep the
+snapshot directory and the local config out of version control.
+
 ## Desktop safety
 
 Clipboard history is disabled unless `ROFI_CLIPBOARD_HISTORY=1` is exported.

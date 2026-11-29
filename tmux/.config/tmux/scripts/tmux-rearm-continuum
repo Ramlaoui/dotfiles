@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+plugin_dir=$(tmux show-environment -g TMUX_PLUGIN_MANAGER_PATH 2>/dev/null || true)
+plugin_dir=${plugin_dir#TMUX_PLUGIN_MANAGER_PATH=}
+save_script="${plugin_dir:-${XDG_CONFIG_HOME:-$HOME/.config}/tmux/plugins}/tmux-continuum/scripts/continuum_save.sh"
+[[ -x $save_script ]] || exit 0
+
+status_right=$(tmux show-option -gv status-right)
+[[ $status_right != *continuum_save.sh* ]] || exit 0
+printf -v quoted_script '%q' "$save_script"
+tmux set-option -g status-right "#(exec $quoted_script)$status_right"

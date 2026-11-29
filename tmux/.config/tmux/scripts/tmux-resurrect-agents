@@ -1,0 +1,73 @@
+#!/usr/bin/env bash
+# tmux-resurrect post-save-layout hook: rewrite the saved command of every pane
+# running Claude Code or Codex (directly or under commonthread) into a command
+# that resumes that exact conversation, e.g.
+#   cd /proj && CLAUDE_CONFIG_DIR=/env claude --resume <id>
+set -u
+[[ $# -eq 1 && -f $1 && -r /proc/self/status ]] || exit 0
+umask 077
+state=$1
+
+# First claude/codex process in the pane's tree, depth first, so the outermost
+# agent wins over agents it spawned itself.
+find_agent() {
+	local c
+	case $(cat "/proc/$1/comm" 2>/dev/null) in claude | codex) echo "$1" && return 0 ;; esac
+	for c in $(pgrep -P "$1"); do find_agent "$c" && return 0; done
+	return 1
+}
+
+env_var() { tr '\0' '\n' <"/proc/$1/environ" 2>/dev/null | sed -n "s/^$2=//p"; }
+arg_after() { tr '\0' '\n' <"/proc/$1/cmdline" 2>/dev/null | sed -n "/^$2\$/{n;p;q}"; }
+
+# Claude Code records the live session of each process in sessions/<pid>.json.
+claude_session() {
+	local id
+	id=$(sed -n 's/.*"sessionId":"\([^"]*\)".*/\1/p' "${2:-$HOME/.claude}/sessions/$1.json" 2>/dev/null)
+	echo "${id:-$(arg_after "$1" --resume)}"
+}
+
+# Prefer the id passed to Codex. Otherwise resume only an unambiguous session
+# recorded for the pane's working directory after the process started.
+codex_session() {
+	local id cwd elapsed start f match=
+	id=$(arg_after "$1" resume)
+	[ -n "$id" ] && echo "$id" && return
+	cwd=$(readlink "/proc/$1/cwd") || return 1
+	elapsed=$(ps -o etimes= -p "$1") || return 1
+	start=$(($(date +%s) - elapsed))
+	while IFS= read -r -d '' f; do
+		head -n 1 "$f" | jq -e --arg cwd "$cwd" '
+			.type == "session_meta" and .payload.cwd == $cwd and
+			(.payload.source | if type == "object" then has("subagent") | not else . != "subagent" end)
+		' >/dev/null 2>&1 || continue
+		id=$(basename "$f" .jsonl | grep -oE '[0-9a-f-]{36}$') || continue
+		[[ -z $match ]] || return 1
+		match=$id
+	done < <(find "${2:-$HOME/.codex}/sessions" -name 'rollout-*.jsonl' -newermt "@$start" -print0 2>/dev/null)
+	printf '%s\n' "$match"
+}
+
+map=$(mktemp "$state.agent-map.XXXXXXXX") || exit 1
+updated=
+trap 'unlink "$map"; if [[ -n $updated && -e $updated ]]; then unlink "$updated"; fi' EXIT
+updated=$(mktemp "$state.agents.XXXXXXXX") || exit 1
+tmux list-panes -a -F $'#{session_name}\t#{window_index}\t#{pane_index}\t#{pane_pid}' |
+	while IFS=$'\t' read -r session window pane pane_pid; do
+		agent=$(find_agent "$pane_pid") || continue
+		case $(cat "/proc/$agent/comm") in
+		claude) var=CLAUDE_CONFIG_DIR cmd="claude --resume" ;;
+		codex) var=CODEX_HOME cmd="codex resume" ;;
+		esac
+		home=$(env_var "$agent" "$var")
+		id=$("${cmd%% *}_session" "$agent" "$home")
+		[[ $id =~ ^[[:xdigit:]]{8}-[[:xdigit:]]{4}-[[:xdigit:]]{4}-[[:xdigit:]]{4}-[[:xdigit:]]{12}$ ]] || continue
+		cwd=$(readlink "/proc/$agent/cwd") || continue
+		printf '%s\t%s\t%s\tcd %q && %s%s %s\n' "$session" "$window" "$pane" \
+			"$cwd" "${home:+$var=$(printf %q "$home") }" "$cmd" "$id"
+	done >"$map"
+
+[[ -s $map ]] || exit 0
+awk -F'\t' -v OFS='\t' 'FILENAME == ARGV[1] { cmd[$1 SUBSEP $2 SUBSEP $3] = $4; next }
+	$1 == "pane" && ($2 SUBSEP $3 SUBSEP $6) in cmd { $11 = ":" cmd[$2 SUBSEP $3 SUBSEP $6] } 1' \
+	"$map" "$state" >"$updated" && mv "$updated" "$state"
